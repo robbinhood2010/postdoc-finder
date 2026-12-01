@@ -50,6 +50,22 @@
   .tip button { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
   .toolbar { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .toolbar input[type=search] { flex: 1 1 220px; min-width: 0; }
+  .views { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 14px; padding: 4px;
+    background: var(--chip); border: 1px solid var(--line); border-radius: 12px; max-width: 520px; }
+  .views button { font: inherit; font-weight: 600; font-size: 16px; border: 0; border-radius: 9px; padding: 10px 8px;
+    background: none; color: var(--muted); cursor: pointer; }
+  .views button[aria-selected="true"] { background: var(--card); color: var(--brand); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  .postsearch { display: flex; gap: 8px; margin-top: 12px; }
+  .postsearch input { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--ink); background: var(--card);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 14px; }
+  .topic { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .topic h3 { margin: 0 0 4px; font-size: 17px; }
+  .topic p { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+  .topic .links { display: flex; flex-wrap: wrap; gap: 6px; }
+  .topic .links a { padding: 7px 12px; font-size: 14px; }
+  .whenbar { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+  .whenbar span { font-size: 14px; color: var(--muted); align-self: center; margin-right: 2px; }
   .filters { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; }
   .dd { position: relative; }
   .dd > .btn { width: 100%; justify-content: space-between; gap: 8px; white-space: nowrap; }
@@ -133,12 +149,18 @@
     </div>
     <button class="btn" id="refreshBtn" title="Load the latest jobs">⟳ Refresh</button>
   </header>
-  <div class="status" id="status">Loading jobs…</div>
   <div class="tip" id="homeTip" hidden>
-    <span>📱 <b>Tip:</b> tap <b>Share</b> <span aria-hidden="true">⬆︎</span> at the bottom of Safari, then <b>Add to Home Screen</b>. The Job Finder then opens like an app.</span>
+    <span>📱 <b>Tip:</b> tap <b>Share</b> <span aria-hidden="true">⬆︎</span> at the bottom of Safari, then <b>Add to Home Screen</b>. The Postdoc Finder then opens like an app.</span>
     <button id="tipClose" aria-label="Close tip">×</button>
   </div>
 
+  <nav class="views" role="tablist">
+    <button role="tab" data-view="jobs">💼 Jobs</button>
+    <button role="tab" data-view="posts">📝 LinkedIn posts</button>
+  </nav>
+
+  <div id="jobsView">
+  <div class="status" id="status">Loading jobs…</div>
   <div class="toolbar">
     <input type="search" id="q" placeholder="Search title, company or city…">
   </div>
@@ -150,6 +172,18 @@
       <div class="items" id="items"></div>
     </section>
     <section class="detail" id="detail"><div class="empty">Select a job to see its details.</div></section>
+  </div>
+  </div>
+
+  <div id="postsView" hidden>
+    <p class="status">Many postdocs are announced only in LinkedIn <b>posts</b>, not as job listings. Each button opens LinkedIn's
+      post search, newest first. Sign in to LinkedIn to see the results; on a phone it opens in the LinkedIn app.</p>
+    <div class="whenbar" id="whenBar" role="radiogroup" aria-label="Posted"></div>
+    <form class="postsearch" id="postSearch">
+      <input type="search" id="postTopic" placeholder="postdoc + your topic, e.g. CIGS" aria-label="Topic">
+      <button class="btn primary" type="submit">Search posts</button>
+    </form>
+    <div class="topics" id="topics"></div>
   </div>
 </div>
 
@@ -208,7 +242,9 @@
     starred: saved.starred || {},   // id -> job
     applied: saved.applied || {},   // id -> date
     hidden: saved.hidden || {},     // id -> true
-    tipClosed: !!saved.tipClosed
+    tipClosed: !!saved.tipClosed,
+    side: saved.side === "posts" ? "posts" : "jobs",
+    postWhen: saved.postWhen
   };
   const savePrefs = () => store.set(prefs);
 
@@ -467,6 +503,59 @@
   const standalone = window.navigator.standalone || matchMedia("(display-mode: standalone)").matches;
   el("homeTip").hidden = !(ios && !standalone && !prefs.tipClosed);
   el("tipClose").addEventListener("click", () => { prefs.tipClosed = true; savePrefs(); el("homeTip").hidden = true; });
+
+  // ---------- LinkedIn posts side ----------
+  // LinkedIn's post search handles OR/AND badly, so each button is one simple search
+  const POST_TOPICS = [
+    { name: "☀️ Solar & photovoltaics", q: ["postdoc perovskite", "postdoc solar cell", "postdoc photovoltaic", "postdoctoral solar"] },
+    { name: "⚡ Hydrogen, batteries & energy materials", q: ["postdoc hydrogen", "postdoc battery", "postdoc electrocatalysis", "postdoc energy materials"] },
+    { name: "🔦 Photonics, optics & microwave", q: ["postdoc photonics", "postdoc optics", "postdoc optoelectronic", "postdoc microwave"] },
+    { name: "🎛️ Control & power systems", q: ["postdoc power systems", "postdoc microgrid", "postdoc power electronics", "postdoc control systems"] },
+    { name: "🔬 Semiconductors, devices & DFT", q: ["postdoc semiconductor", "postdoc DFT", "postdoc thin film", "postdoc device simulation"] },
+    { name: "🤖 AI & machine learning for energy", q: ["postdoc machine learning energy", "postdoc AI materials", "postdoc optimization energy"] },
+    { name: "🌍 Gulf & Egypt", q: ["postdoc KAUST", "postdoc KFUPM", "postdoc Khalifa University", "postdoc Saudi Arabia", "postdoc Qatar", "postdoc UAE", "postdoc Egypt"] },
+    { name: "🎓 Funded fellowships", q: ["postdoctoral fellowship energy", "MSCA postdoctoral fellowship", "Humboldt postdoc", "fully funded postdoc"] }
+  ];
+  const WHEN = [["past-24h", "24 hours"], ["past-week", "Past week"], ["past-month", "Past month"]];
+  let when = WHEN.some(w => w[0] === saved.postWhen) ? saved.postWhen : "past-week";
+  function postSearchUrl(keywords) {
+    const p = new URLSearchParams({ keywords, datePosted: `"${when}"`, sortBy: '"date_posted"' });
+    return "https://www.linkedin.com/search/results/content/?" + p.toString();
+  }
+  function renderPosts() {
+    el("whenBar").innerHTML = '<span>Posted in:</span>' + WHEN.map(([w, label]) =>
+      `<button type="button" class="btn small${w === when ? " on" : ""}" data-when="${w}" aria-checked="${w === when}" role="radio">${label}</button>`).join("");
+    el("topics").innerHTML = POST_TOPICS.map(t => `<div class="topic">
+        <h3>${esc(t.name)}</h3>
+        <div class="links">${t.q.map(k =>
+          `<a class="btn" href="${esc(postSearchUrl(k))}" target="_blank" rel="noopener">${esc(k)} ↗</a>`).join("")}</div>
+      </div>`).join("");
+  }
+  el("whenBar").addEventListener("click", e => {
+    const b = e.target.closest("[data-when]");
+    if (!b) return;
+    when = b.dataset.when;
+    prefs.postWhen = when; savePrefs();
+    renderPosts();
+  });
+  el("postSearch").addEventListener("submit", e => {
+    e.preventDefault();
+    const topic = el("postTopic").value.trim().replace(/^post-?doc(toral)?\s+/i, "");
+    if (topic) window.open(postSearchUrl("postdoc " + topic), "_blank", "noopener");
+  });
+  renderPosts();
+
+  // ---------- switch between the two sides ----------
+  function showSide(side) {
+    prefs.side = side; savePrefs();
+    el("jobsView").hidden = side !== "jobs";
+    el("postsView").hidden = side !== "posts";
+    el("refreshBtn").hidden = side !== "jobs";
+    document.querySelectorAll(".views button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.view === side)));
+    if (side !== "jobs") closeDetail();
+  }
+  document.querySelectorAll(".views button").forEach(b => b.addEventListener("click", () => showSide(b.dataset.view)));
+  showSide(location.hash === "#posts" ? "posts" : location.hash === "#jobs" ? "jobs" : prefs.side);
 
   load();
 </script>
